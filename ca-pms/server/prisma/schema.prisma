@@ -1,0 +1,242 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ARTICLE_ASSISTANT
+  ACCOUNTANT
+  MANAGER
+  PRINCIPAL
+}
+
+enum TaskPriority {
+  CRITICAL
+  HIGH
+  REGULAR
+}
+
+enum TaskWorkflowStatus {
+  PENDING
+  SUBMITTED
+  COMPLETED
+}
+
+enum WorkStage {
+  STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum ApprovalStatus {
+  NONE
+  PENDING_MANAGER
+  PENDING_PRINCIPAL
+  REVISION_REQUESTED
+  APPROVED
+}
+
+enum RemarkEventType {
+  REMARK
+  STATUS_CHANGE
+  SUBMITTED
+  WITHDRAWN
+  REVISION_REQUESTED
+  APPROVED
+}
+
+model User {
+  id                  String    @id @default(cuid())
+  userCode            String    @unique // e.g. AA-01, ACC-01, MGR-01, PRN-01
+  fullName            String
+  initials            String
+  email               String?   @unique
+  passwordHash        String
+  role                UserRole
+  isActive            Boolean   @default(true)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  refreshTokens       RefreshToken[]
+  assignedTasks       Task[]          @relation("TaskAssignee")
+  allottedTasks       Task[]          @relation("TaskAssigner")
+  approvingTasks      Task[]          @relation("TaskApprover")
+  taskRemarks         TaskRemark[]
+  sentMessages        Message[]       @relation("MessageSender")
+  receivedMessages    Message[]       @relation("MessageRecipient")
+  messageReplies      MessageReply[]
+  reminders           Reminder[]
+  notes               Note[]
+  auditLogs           AuditLog[]
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model Client {
+  id         String   @id @default(cuid())
+  clientCode String   @unique // e.g. CL-101
+  name       String
+  entityType String   // Pvt. Ltd., LLP, Partnership, Proprietorship
+  gstin      String?
+  pan        String?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  tasks      Task[]
+
+  @@index([name])
+}
+
+model PredefinedWork {
+  id              String       @id @default(cuid())
+  code            String       @unique // e.g. PW-01
+  title           String
+  category        String       // GST, TDS, Income Tax, Audit, ROC, Accounting
+  defaultPriority TaskPriority @default(REGULAR)
+  estDays         Int          @default(3)
+  isActive        Boolean      @default(true)
+
+  tasks           Task[]
+}
+
+model Task {
+  id               String             @id @default(cuid())
+  taskCode         String             @unique // e.g. TSK-201
+  clientId         String
+  client           Client             @relation(fields: [clientId], references: [id])
+  predefinedWorkId String?
+  predefinedWork   PredefinedWork?    @relation(fields: [predefinedWorkId], references: [id])
+  title            String
+  category         String             // GST, TDS, Income Tax, Audit, ROC, Accounting, One-Time
+  period           String             // e.g. Nov 2026, Q3 FY26-27, FY 25-26
+  priority         TaskPriority       @default(REGULAR)
+  workflowStatus   TaskWorkflowStatus @default(PENDING)
+  workStage        WorkStage          @default(STARTED)
+  approvalStatus   ApprovalStatus     @default(NONE)
+  dueDate          DateTime
+  assignedToId     String
+  assignedTo       User               @relation("TaskAssignee", fields: [assignedToId], references: [id])
+  assignedById     String
+  assignedBy       User               @relation("TaskAssigner", fields: [assignedById], references: [id])
+  approverId       String?
+  approver         User?              @relation("TaskApprover", fields: [approverId], references: [id])
+  latestRemark     String?
+  submissionNote   String?
+  filingReference  String?
+  workingPaperUrl  String?
+  submittedAt      DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  remarkTrail      TaskRemark[]
+
+  @@index([assignedToId, workflowStatus, priority])
+  @@index([assignedToId, workflowStatus, completedAt])
+  @@index([workflowStatus, dueDate])
+  @@index([clientId])
+}
+
+model TaskRemark {
+  id                String          @id @default(cuid())
+  taskId            String
+  task              Task            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  authorId          String
+  author            User            @relation(fields: [authorId], references: [id])
+  workStageSnapshot WorkStage
+  eventType         RemarkEventType @default(REMARK)
+  body              String
+  createdAt         DateTime        @default(now())
+
+  @@index([taskId, createdAt])
+}
+
+model Message {
+  id          String         @id @default(cuid())
+  senderId    String
+  sender      User           @relation("MessageSender", fields: [senderId], references: [id])
+  recipientId String
+  recipient   User           @relation("MessageRecipient", fields: [recipientId], references: [id])
+  subject     String
+  body        String
+  isRead      Boolean        @default(false)
+  readAt      DateTime?
+  createdAt   DateTime       @default(now())
+
+  replies     MessageReply[]
+
+  @@index([recipientId, isRead, createdAt])
+  @@index([senderId, createdAt])
+}
+
+model MessageReply {
+  id        String   @id @default(cuid())
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  senderId  String
+  sender    User     @relation(fields: [senderId], references: [id])
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([messageId, createdAt])
+}
+
+model Reminder {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  text      String
+  dueLabel  String
+  dueAt     DateTime?
+  isDone    Boolean   @default(false)
+  createdAt DateTime  @default(now())
+
+  @@index([userId, isDone])
+}
+
+model Note {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, updatedAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String   // e.g. AUTH_LOGIN_SUCCESS, TASK_STAGE_UPDATED, TASK_SUBMITTED
+  entityType String   // USER, TASK, MESSAGE, REMINDER, NOTE
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+}
