@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://REPLACE_WITH_RENDER_BACKEND_URL.onrender.com/api/:path*"
+      "destination": "https://https://rma-pms-2-x5fz.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
