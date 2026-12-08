@@ -6,7 +6,36 @@ import { z } from 'zod';
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
 
-const originUrlValidator = z.string().url('Each CLIENT_ORIGIN entry must be a valid URL');
+function normalizeOriginEntry(rawEntry: string): string | null {
+  const trimmed = rawEntry.trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    return null;
+  }
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed);
+  // Reject non-http schemes like javascript: or data: (allow host:port)
+  if (!hasScheme && trimmed.includes(':') && !/^[^/:]+:\d+$/.test(trimmed)) {
+    return null;
+  }
+  const candidate = hasScheme
+    ? trimmed
+    : /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(trimmed)
+      ? `http://${trimmed}`
+      : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -30,20 +59,24 @@ if (!parsed.success) {
   process.exit(1);
 }
 
-const rawOrigins = parsed.data.CLIENT_ORIGIN.split(',')
-  .map((o) => o.trim().replace(/\/+$/, ''))
+const rawEntries = parsed.data.CLIENT_ORIGIN.split(',')
+  .map((o) => o.trim())
   .filter(Boolean);
 
-if (rawOrigins.length === 0) {
+if (rawEntries.length === 0) {
   console.error('Invalid environment configuration: CLIENT_ORIGIN must contain at least one URL');
   process.exit(1);
 }
 
-for (const origin of rawOrigins) {
-  const check = originUrlValidator.safeParse(origin);
-  if (!check.success) {
-    console.error(`Invalid CLIENT_ORIGIN entry "${origin}":`, check.error.issues[0]?.message);
+const rawOrigins: string[] = [];
+for (const entry of rawEntries) {
+  const normalized = normalizeOriginEntry(entry);
+  if (!normalized) {
+    console.error(`Invalid CLIENT_ORIGIN entry "${entry}": Each CLIENT_ORIGIN entry must be a valid http/https URL or hostname`);
     process.exit(1);
+  }
+  if (!rawOrigins.includes(normalized)) {
+    rawOrigins.push(normalized);
   }
 }
 
